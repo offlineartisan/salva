@@ -91,6 +91,26 @@ fn gen_f64_coords(n: usize, seed: u64, lo: f64, hi: f64) -> Vec<f64> {
         .collect()
 }
 
+fn gen_sph_block_3d_f32(nx: usize, ny: usize, nz: usize, spacing: f32) -> Vec<nalgebra::Vector3<f32>> {
+    let mut pts = Vec::with_capacity(nx * ny * nz);
+    let mut st = 0x5eed_cafe_1234_5678u64;
+    for iz in 0..nz {
+        for iy in 0..ny {
+            for ix in 0..nx {
+                let jx = ((xorshift64(&mut st) >> 40) as f32 * (1.0 / 16_777_216.0) - 0.5) * 0.1 * spacing;
+                let jy = ((xorshift64(&mut st) >> 40) as f32 * (1.0 / 16_777_216.0) - 0.5) * 0.1 * spacing;
+                let jz = ((xorshift64(&mut st) >> 40) as f32 * (1.0 / 16_777_216.0) - 0.5) * 0.1 * spacing;
+                pts.push(nalgebra::Vector3::new(
+                    (ix as f32 - (nx as f32) * 0.5) * spacing + jx,
+                    (iy as f32 - (ny as f32) * 0.5) * spacing + jy,
+                    (iz as f32 - (nz as f32) * 0.5) * spacing + jz,
+                ));
+            }
+        }
+    }
+    pts
+}
+
 fn run_parity() {
     // 1. Direct FFI parity between salva_rattle base and opt on edge & non-multiple-of-8 sizes
     for &n in &[1usize, 7, 8, 15, 19, 1023, 8192] {
@@ -108,41 +128,29 @@ fn run_parity() {
         let mut out_base = vec![0u32; n];
         let mut out_opt = vec![0u32; n];
         let origin = -8.0_f64;
-        let inv_w = 8.0_f64; // cell_width = 0.125 (exact power of 2)
+        let inv_w = 8.0_f64;
         let n_axis = 256u32;
         unsafe {
             salva_rattle_quantify_axis_base(
-                xs.as_ptr(),
-                xs.len(),
-                origin,
-                inv_w,
-                n_axis,
-                out_base.as_mut_ptr(),
-                out_base.len(),
-                n,
+                xs.as_ptr(), xs.len(), origin, inv_w, n_axis,
+                out_base.as_mut_ptr(), out_base.len(), n,
             );
             salva_rattle_quantify_axis_opt(
-                xs.as_ptr(),
-                xs.len(),
-                origin,
-                inv_w,
-                n_axis,
-                out_opt.as_mut_ptr(),
-                out_opt.len(),
-                n,
+                xs.as_ptr(), xs.len(), origin, inv_w, n_axis,
+                out_opt.as_mut_ptr(), out_opt.len(), n,
             );
         }
         assert_eq!(out_base, out_opt, "rattle base vs opt mismatch at n={n}");
     }
 
-    // 2. Direct FFI parity vs salva3d_f64::geometry::HGrid::key on power-of-two cell_width (0 ULP / 0 diff)
+    // 2. Direct FFI parity vs salva3d_f64::geometry::HGrid::key on power-of-two cell_width
     let n = 10_003usize;
     let xs = gen_f64_coords(n, 0xa1b2_c3d4_e5f6_0718, -16.0, 16.0);
     let ys = gen_f64_coords(n, 0xb2c3_d4e5_f607_1829, -16.0, 16.0);
     let zs = gen_f64_coords(n, 0xc3d4_e5f6_0718_293a, -16.0, 16.0);
     let cell_width = 0.125_f64;
     let inv_w = 1.0_f64 / cell_width;
-    let origin = -32.0_f64; // exact integer multiple of cell_width: origin * inv_w = -256
+    let origin = -32.0_f64;
     let offset: i64 = (origin * inv_w) as i64;
     let n_axis = 1024u32;
 
@@ -200,8 +208,7 @@ fn bench_rounds<F: FnMut() -> i64>(warmup: usize, rounds: usize, mut f: F) -> (f
     for _ in 0..rounds {
         let t0 = Instant::now();
         acc = acc.wrapping_add(black_box(f()));
-        let dt = t0.elapsed().as_secs_f64() * 1e6;
-        times.push(dt);
+        times.push(t0.elapsed().as_secs_f64() * 1e6);
     }
     let (med, min, max) = median_us(times);
     (med, min, max, acc)
@@ -209,7 +216,7 @@ fn bench_rounds<F: FnMut() -> i64>(warmup: usize, rounds: usize, mut f: F) -> (f
 
 fn run_benchmarks(label: &str) {
     let rounds = 25usize;
-    let warmup = 5usize;
+    let warmup = 15usize;
 
     for &(n, tag) in &[(1_024usize, "small_1k"), (100_000usize, "large_100k")] {
         for &(cw64, cw_tag) in &[(0.125_f64, "pow2_0.125"), (0.05_f64, "nonpow2_0.05")] {
@@ -231,7 +238,6 @@ fn run_benchmarks(label: &str) {
                 .map(|i| nalgebra::Vector2::new(xs64[i], ys64[i]))
                 .collect();
 
-            // Key-only benches
             let g3_32 = salva3d::geometry::HGrid::<usize>::new(cw32);
             let (m3_32, min3_32, max3_32, s3_32) = bench_rounds(warmup, rounds, || {
                 let mut sum = 0i64;
@@ -272,81 +278,83 @@ fn run_benchmarks(label: &str) {
                 sum
             });
 
-            println!(
-                "BENCH,{label},key_salva3d_f32,{tag},{cw_tag},med_us={m3_32:.2},min_us={min3_32:.2},max_us={max3_32:.2},chk={s3_32}"
-            );
-            println!(
-                "BENCH,{label},key_salva3d_f64,{tag},{cw_tag},med_us={m3_64:.2},min_us={min3_64:.2},max_us={max3_64:.2},chk={s3_64}"
-            );
-            println!(
-                "BENCH,{label},key_salva2d_f32,{tag},{cw_tag},med_us={m2_32:.2},min_us={min2_32:.2},max_us={max2_32:.2},chk={s2_32}"
-            );
-            println!(
-                "BENCH,{label},key_salva2d_f64,{tag},{cw_tag},med_us={m2_64:.2},min_us={min2_64:.2},max_us={max2_64:.2},chk={s2_64}"
-            );
+            println!("BENCH,{label},key_salva3d_f32,{tag},{cw_tag},med_us={m3_32:.2},min_us={min3_32:.2},max_us={max3_32:.2},chk={s3_32}");
+            println!("BENCH,{label},key_salva3d_f64,{tag},{cw_tag},med_us={m3_64:.2},min_us={min3_64:.2},max_us={max3_64:.2},chk={s3_64}");
+            println!("BENCH,{label},key_salva2d_f32,{tag},{cw_tag},med_us={m2_32:.2},min_us={min2_32:.2},max_us={max2_32:.2},chk={s2_32}");
+            println!("BENCH,{label},key_salva2d_f64,{tag},{cw_tag},med_us={m2_64:.2},min_us={min2_64:.2},max_us={max2_64:.2},chk={s2_64}");
 
-            // Rattle FFI 3D SoA key benches (f64)
-            let inv_w = 1.0_f64 / cw64;
-            let origin = -16.0_f64;
-            let n_axis = 4096u32;
-            let mut rx = vec![0u32; n];
-            let mut ry = vec![0u32; n];
-            let mut rz = vec![0u32; n];
+            if label == "native_backport" {
+                let inv_w = 1.0_f64 / cw64;
+                let origin = -16.0_f64;
+                let n_axis = 4096u32;
+                let mut rx = vec![0u32; n];
+                let mut ry = vec![0u32; n];
+                let mut rz = vec![0u32; n];
 
-            let (mrb, minrb, maxrb, srb) = bench_rounds(warmup, rounds, || {
-                unsafe {
-                    salva_rattle_quantify_3d_base(
-                        xs64.as_ptr(), xs64.len(), ys64.as_ptr(), ys64.len(), zs64.as_ptr(), zs64.len(),
-                        origin, origin, origin, inv_w, n_axis, n_axis, n_axis,
-                        rx.as_mut_ptr(), rx.len(), ry.as_mut_ptr(), ry.len(), rz.as_mut_ptr(), rz.len(), n,
-                    );
-                }
-                (rx[0] ^ ry[n - 1] ^ rz[n / 2]) as i64
-            });
-
-            let (mro, minro, maxro, sro) = bench_rounds(warmup, rounds, || {
-                unsafe {
-                    salva_rattle_quantify_3d_opt(
-                        xs64.as_ptr(), xs64.len(), ys64.as_ptr(), ys64.len(), zs64.as_ptr(), zs64.len(),
-                        origin, origin, origin, inv_w, n_axis, n_axis, n_axis,
-                        rx.as_mut_ptr(), rx.len(), ry.as_mut_ptr(), ry.len(), rz.as_mut_ptr(), rz.len(), n,
-                    );
-                }
-                (rx[0] ^ ry[n - 1] ^ rz[n / 2]) as i64
-            });
-            println!(
-                "BENCH,{label},rattle_base_3d_f64,{tag},{cw_tag},med_us={mrb:.2},min_us={minrb:.2},max_us={maxrb:.2},chk={srb}"
-            );
-            println!(
-                "BENCH,{label},rattle_opt_3d_f64,{tag},{cw_tag},med_us={mro:.2},min_us={minro:.2},max_us={maxro:.2},chk={sro}"
-            );
-
-            // End-to-end HGrid insert (realistic fluid grid insertion phase)
-            if n == 100_000 || n == 1_024 {
-                let mut grid_ins32 = salva3d::geometry::HGrid::<usize>::new(cw32);
-                let (mi32, mini32, maxi32, si32) = bench_rounds(3, rounds, || {
-                    grid_ins32.clear();
-                    for (idx, p) in pts3_32.iter().enumerate() {
-                        grid_ins32.insert(p, idx);
+                let (mrb, minrb, maxrb, srb) = bench_rounds(warmup, rounds, || {
+                    unsafe {
+                        salva_rattle_quantify_3d_base(
+                            xs64.as_ptr(), xs64.len(), ys64.as_ptr(), ys64.len(), zs64.as_ptr(), zs64.len(),
+                            origin, origin, origin, inv_w, n_axis, n_axis, n_axis,
+                            rx.as_mut_ptr(), rx.len(), ry.as_mut_ptr(), ry.len(), rz.as_mut_ptr(), rz.len(), n,
+                        );
                     }
-                    grid_ins32.inner_table().len() as i64
+                    (rx[0] ^ ry[n - 1] ^ rz[n / 2]) as i64
                 });
-                let mut grid_ins64 = salva3d_f64::geometry::HGrid::<usize>::new(cw64);
-                let (mi64, mini64, maxi64, si64) = bench_rounds(3, rounds, || {
-                    grid_ins64.clear();
-                    for (idx, p) in pts3_64.iter().enumerate() {
-                        grid_ins64.insert(p, idx);
+
+                let (mro, minro, maxro, sro) = bench_rounds(warmup, rounds, || {
+                    unsafe {
+                        salva_rattle_quantify_3d_opt(
+                            xs64.as_ptr(), xs64.len(), ys64.as_ptr(), ys64.len(), zs64.as_ptr(), zs64.len(),
+                            origin, origin, origin, inv_w, n_axis, n_axis, n_axis,
+                            rx.as_mut_ptr(), rx.len(), ry.as_mut_ptr(), ry.len(), rz.as_mut_ptr(), rz.len(), n,
+                        );
                     }
-                    grid_ins64.inner_table().len() as i64
+                    (rx[0] ^ ry[n - 1] ^ rz[n / 2]) as i64
                 });
-                println!(
-                    "BENCH,{label},insert_salva3d_f32,{tag},{cw_tag},med_us={mi32:.2},min_us={mini32:.2},max_us={maxi32:.2},cells={si32}"
-                );
-                println!(
-                    "BENCH,{label},insert_salva3d_f64,{tag},{cw_tag},med_us={mi64:.2},min_us={mini64:.2},max_us={maxi64:.2},cells={si64}"
-                );
+                println!("BENCH,rattle_ffi,rattle_base_3d_f64,{tag},{cw_tag},med_us={mrb:.2},min_us={minrb:.2},max_us={maxrb:.2},chk={srb}");
+                println!("BENCH,rattle_ffi,rattle_opt_3d_f64,{tag},{cw_tag},med_us={mro:.2},min_us={minro:.2},max_us={maxro:.2},chk={sro}");
             }
         }
+    }
+
+    // Realistic dense SPH fluid block (46x46x48 = 101,568 particles, particle_radius=0.025, h=0.1 and h=0.125)
+    let sph_pts_32 = gen_sph_block_3d_f32(46, 46, 48, 0.05);
+    let sph_pts_64: Vec<nalgebra::Vector3<f64>> = sph_pts_32
+        .iter()
+        .map(|p| nalgebra::Vector3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z)))
+        .collect();
+    for &(h64, h_tag) in &[(0.125_f64, "pow2_0.125"), (0.1_f64, "nonpow2_0.1")] {
+        let h32 = h64 as f32;
+        let fluid32 = salva3d::object::Fluid::new(
+            sph_pts_32.clone(),
+            0.025,
+            1000.0,
+            salva3d::object::interaction_groups::InteractionGroups::default(),
+        );
+        let fluids32 = [fluid32];
+        let mut grid32 = salva3d::geometry::HGrid::new(h32);
+        let (m32, min32, max32, c32) = bench_rounds(10, rounds, || {
+            grid32.clear();
+            salva3d::geometry::insert_fluids_to_grid(&fluids32, &mut grid32);
+            grid32.inner_table().len() as i64
+        });
+
+        let fluid64 = salva3d_f64::object::Fluid::new(
+            sph_pts_64.clone(),
+            0.025,
+            1000.0,
+            salva3d_f64::object::interaction_groups::InteractionGroups::default(),
+        );
+        let fluids64 = [fluid64];
+        let mut grid64 = salva3d_f64::geometry::HGrid::new(h64);
+        let (m64, min64, max64, c64) = bench_rounds(10, rounds, || {
+            grid64.clear();
+            salva3d_f64::geometry::insert_fluids_to_grid(&fluids64, &mut grid64);
+            grid64.inner_table().len() as i64
+        });
+        println!("BENCH,{label},insert_fluids_salva3d_f32,sph_block_101k,{h_tag},med_us={m32:.2},min_us={min32:.2},max_us={max32:.2},cells={c32}");
+        println!("BENCH,{label},insert_fluids_salva3d_f64,sph_block_101k,{h_tag},med_us={m64:.2},min_us={min64:.2},max_us={max64:.2},cells={c64}");
     }
 }
 

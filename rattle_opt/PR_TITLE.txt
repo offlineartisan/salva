@@ -1,0 +1,1 @@
+perf(hgrid): cache inv_cell_width and avoid libm floor/ceil on the hot path
