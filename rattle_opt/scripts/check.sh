@@ -15,9 +15,9 @@ trap cleanup EXIT
 echo "=== 1. Rattle proofs, tests, and shared library build ==="
 (
     cd "${RATTLE_DIR}"
-    bazel test --disk_cache="${DISK_CACHE}" --nocache_test_results \
+    bazel test --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --disk_cache="${DISK_CACHE}" --nocache_test_results \
         @rattle_dsp_proofs//dsp_core:dsp_core_test //base/... //opt/...
-    bazel build --disk_cache="${DISK_CACHE}" //:salva_bridge //:libsalva_rattle.so
+    bazel build --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --disk_cache="${DISK_CACHE}" //:salva_bridge //:libsalva_rattle.so
     mkdir -p build
     cp -f bazel-bin/libsalva_rattle.so build/
     bazel shutdown
@@ -26,13 +26,13 @@ echo "=== 1. Rattle proofs, tests, and shared library build ==="
 echo "=== 2. Zero-axiom check & dsp_core duplicate scan ==="
 if grep -rnE '^\s*(pub\s+)?(axiom|postulate)\b|\b(sorry|admit)\b' \
     "${RATTLE_DIR}/base" "${RATTLE_DIR}/opt" "${RATTLE_DIR}/src" "${RATTLE_DIR}/proofs" \
-    /home/offlineartisan/rattle/proofs/dsp_core; then
+    ${RATTLE_DSP:-$HOME/rattle}/proofs/dsp_core; then
     echo "FAIL: axiom/sorry/admit found"
     exit 1
 fi
 echo "PASS: 0 axioms"
 
-DUP_OUT="$(python3 /home/offlineartisan/rattle/docs/dsp/tools/dup_scan.py --min 2 --extra "${RATTLE_DIR}")"
+DUP_OUT="$(python3 ${RATTLE_DSP:-$HOME/rattle}/docs/dsp/tools/dup_scan.py --min 2 --extra "${RATTLE_DIR}")"
 echo "${DUP_OUT}"
 if echo "${DUP_OUT}" | grep -q "salva"; then
     echo "FAIL: duplicate declaration detected in salva rattle_opt"

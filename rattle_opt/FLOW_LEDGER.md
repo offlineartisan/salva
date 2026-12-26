@@ -18,7 +18,7 @@ Complete decision log, policy gates, proof verdicts, compatibility/accuracy comp
 ## 2. `jev_proof_match` & `@rattle_dsp_proofs//dsp_core` Reuse
 
 - Scout dossier: `jev_family = cellhash_grid`, `jev_coverage = 1.56`, `jev_headroom = 2.45`.
-- Direct invocation of `jev_proof_match.py match src/geometry/hgrid.rs` printed `failed to locate body for pub fn load_f64x4 in /home/offlineartisan/rattle/proofs/dsp_core/src/lib.rt`; inspected `@rattle_dsp_proofs//dsp_core` directly per `rattlecage/SKILL.md` §2.2.
+- Direct invocation of `jev_proof_match.py match src/geometry/hgrid.rs` printed `failed to locate body for pub fn load_f64x4 in $RATTLE_DSP/proofs/dsp_core/src/lib.rt`; inspected `@rattle_dsp_proofs//dsp_core` directly per `rattlecage/SKILL.md` §2.2.
 - Reused directly from `@rattle_dsp_proofs//dsp_core` with **0 duplicated declarations**:
   - Kernels: `clamp_axis_u32`, `load_f64x4`, `store_u32x8`
   - Specs: `axis_bin`, `magic52_64`, `lane_f64`, `clane_f64`, `zero64`
@@ -31,7 +31,7 @@ Complete decision log, policy gates, proof verdicts, compatibility/accuracy comp
   - `//base:salva_base` / `//base:salva_base_test` — PASSED (`quantify_axis_batch_base`, `quantify_3d_batch_base`)
   - `//opt:salva_opt` / `//opt:salva_opt_test` — PASSED (`clamp_axis_f64x4`, `quantify_axis_batch_opt`, `quantify_3d_batch_opt`, exact lane-for-lane equality with `dsp_core::specs.axis_bin`)
   - `//:salva_bridge` + `//:libsalva_rattle.so` — BUILT (`o3 = True, whole_program = True`)
-- **Axiom audit:** `0` axioms (`axiom`, `postulate`, `sorry`, `admit`) across `rattle_opt/` and `/home/offlineartisan/rattle/proofs/dsp_core/`.
+- **Axiom audit:** `0` axioms (`axiom`, `postulate`, `sorry`, `admit`) across `rattle_opt/` and `$RATTLE_DSP/proofs/dsp_core/`.
 - **Duplicate scan:** `dup_scan.py --min 2 --extra rattle_opt` reported **0 duplicates**.
 - **Codegen audit (`objdump -d build/libsalva_rattle.so`):**
   - AVX2 hot loop emits `vsubpd`, `vmulpd`, `vroundpd $0x9`, `vaddpd`.
