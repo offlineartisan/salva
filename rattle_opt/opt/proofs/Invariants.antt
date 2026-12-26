@@ -1,0 +1,26 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.salva_opt.crate.given use quantify_axis_batch_opt-given
+from Rattle.salva_opt.specs use axis_bin, lane_f64
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub quantify_axis_batch_opt {𝓁} : quantify_axis_batch_opt-given {𝓁, _}
+quantify_axis_batch_opt = record {
+  vec8 = λ now.
+      (now.i ≤ now.n)
+      × (length now.out.old ≡ length now.args.out.old)
+      × ((k : ℕ) → k < now.i →
+          get_or now.out.old k 0
+              ≡ axis_bin (lane_f64 now.vals.now k) now.origin now.inv_cell_width now.n_axis);
+  vec8-measure = λ now. now.n - now.i;
+  tail = λ now.
+      (now.i ≤ now.n)
+      × (length now.out.old ≡ length now.args.out.old)
+      × ((k : ℕ) → k < now.i →
+          get_or now.out.old k 0
+              ≡ axis_bin (lane_f64 now.vals.now k) now.origin now.inv_cell_width now.n_axis);
+  tail-measure = λ now. now.n - now.i;
+}

@@ -1,0 +1,312 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Numbers.Simd use lanes
+from Rattle.dsp_core.specs.Lemmas.Canon use
+    add-canon-l, canon, le_canon_l, le_canon_r, mul-canon-l
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use get_or-map-lt, splat_lane_eq
+from Rattle.dsp_core.specs.Lemmas.SimdLanes64 use
+    elem_lane_f64, simd_add64_cr, simd_le64, simd_mul64_cr, simd_op64, simd_select64
+use Rattle.salva_opt.crate.needs
+from Rattle.salva_opt.specs use axis_bin, clane_f64, lane_f64, magic52_64, zero64
+from RattleIeee.Arithmetic use add, mul, sub, to_whole, toward_negative
+from RattleIeee.Bits use to_bits
+from RattleIeee.Compare use le
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64, canonical_nan, canonicalize, fin, inf, is_nan, nan
+from RattleIntegers.Integer use pos
+from native.List use
+    elements, get_elem?, get_or, get_or-map, get_or-set-ne, get_or-set_same, length,
+    length-replicate, length-set, length-zip_with, lengths, replicate, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, zip_with, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, canon, lanes, elements, lengths)
+
+to_whole-canon : (x : Float) → to_whole toward_negative binary64 (canonicalize x) ≡ to_whole toward_negative binary64 x
+to_whole-canon x = grind
+
+simd_floor64 :
+    (a r : List Float) (l : ℕ)
+    → map canonicalize r ≡ map (to_whole toward_negative binary64) a
+    → l < length a
+    → clane_f64 r l ≡ to_whole toward_negative binary64 (lane_f64 a l)
+simd_floor64 a r l eq ia =
+    sym (get_or-map r canonical_nan l canonicalize)
+    ∙ ap (λ xs. get_or xs l canonical_nan) eq
+    ∙ get_or-map-lt (to_whole toward_negative binary64) a l canonical_nan canonical_nan ia
+
+un_canon_of_not_nan : (x y : Float) → canonicalize x ≡ y → is_nan y ≡ false → x ≡ y
+un_canon_of_not_nan (fin _ _ _) _ eq _ = eq
+un_canon_of_not_nan (inf _) _ eq _ = eq
+un_canon_of_not_nan (nan _ _ _) y eq hn =
+    let h1 : is_nan canonical_nan ≡ false = ap is_nan eq ∙ hn in
+    absurd (cc only h1)
+
+clamped_not_nan_sum :
+    (fl : Float) (n_axis : ℕ) → 0 < n_axis
+    → let max_f = of_int binary64 (pos (n_axis - 1)) in
+      let a = cond (le zero64 fl) fl zero64 in
+      let b = cond (le a max_f) a max_f in
+      is_nan (add binary64 b magic52_64) ≡ false
+clamped_not_nan_sum fl n_axis _ =
+    let max_f = of_int binary64 (pos (n_axis - 1)) in
+    let hmax : is_nan max_f ≡ false = grind in
+    elim fl [
+      fin s e m ↦ grind
+    | inf s ↦
+        elim s [
+          true ↦ grind
+        | false ↦ grind hmax
+        ]
+    | nan _ _ _ ↦ grind
+    ]
+
+elem_nat_rec : (xs : List ℕ) (i : ℕ) (v : ℕ) → get_elem? xs i ≡ some v → v ≡ get_or xs i 0
+elem_nat_rec [] _ _ ge = grind ge
+elem_nat_rec (_ ∷ _) zero _ ge = sym (grind ge)
+elem_nat_rec (_ ∷ xs) (suc i) v ge = elem_nat_rec xs i v ge
+
+pack8_lo :
+    (a0 a1 a2 a3 b0 b1 b2 b3 : ℕ) (r0 : List ℕ)
+    → get_elem? r0 0 ≡ some a0 → get_elem? r0 1 ≡ some a1
+    → get_elem? r0 2 ≡ some a2 → get_elem? r0 3 ≡ some a3
+    → (l : ℕ) → l < 4
+    → get_or (a0 ∷ a1 ∷ a2 ∷ a3 ∷ b0 ∷ b1 ∷ b2 ∷ b3 ∷ []) l 0 ≡ get_or r0 l 0
+pack8_lo a0 _ _ _ _ _ _ _ r0 h0 _ _ _ zero _ = elem_nat_rec r0 0 a0 h0
+pack8_lo _ a1 _ _ _ _ _ _ r0 _ h1 _ _ (suc zero) _ = elem_nat_rec r0 1 a1 h1
+pack8_lo _ _ a2 _ _ _ _ _ r0 _ _ h2 _ (suc (suc zero)) _ = elem_nat_rec r0 2 a2 h2
+pack8_lo _ _ _ a3 _ _ _ _ r0 _ _ _ h3 (suc (suc (suc zero))) _ = elem_nat_rec r0 3 a3 h3
+pack8_lo _ _ _ _ _ _ _ _ _ _ _ _ _ (suc (suc (suc (suc _)))) hl = absurd (omega only hl)
+
+pack8_hi :
+    (a0 a1 a2 a3 b0 b1 b2 b3 : ℕ) (r1 : List ℕ)
+    → get_elem? r1 0 ≡ some b0 → get_elem? r1 1 ≡ some b1
+    → get_elem? r1 2 ≡ some b2 → get_elem? r1 3 ≡ some b3
+    → (l2 : ℕ) → l2 < 4
+    → get_or (a0 ∷ a1 ∷ a2 ∷ a3 ∷ b0 ∷ b1 ∷ b2 ∷ b3 ∷ []) (4 + l2) 0 ≡ get_or r1 l2 0
+pack8_hi _ _ _ _ b0 _ _ _ r1 h0 _ _ _ zero _ = elem_nat_rec r1 0 b0 h0
+pack8_hi _ _ _ _ _ b1 _ _ r1 _ h1 _ _ (suc zero) _ = elem_nat_rec r1 1 b1 h1
+pack8_hi _ _ _ _ _ _ b2 _ r1 _ _ h2 _ (suc (suc zero)) _ = elem_nat_rec r1 2 b2 h2
+pack8_hi _ _ _ _ _ _ _ b3 r1 _ _ _ h3 (suc (suc (suc zero))) _ = elem_nat_rec r1 3 b3 h3
+pack8_hi _ _ _ _ _ _ _ _ _ _ _ _ _ (suc (suc (suc (suc _)))) hl = absurd (omega only hl)
+
+bits4_at :
+    (xs : List Float) (a0 a1 a2 a3 : Float) (l : ℕ) → l < 4
+    → get_elem? xs 0 ≡ some a0 → get_elem? xs 1 ≡ some a1
+    → get_elem? xs 2 ≡ some a2 → get_elem? xs 3 ≡ some a3
+    → get_or ((bit_and (to_bits binary64 a0) 0xffffffff) ∷
+              (bit_and (to_bits binary64 a1) 0xffffffff) ∷
+              (bit_and (to_bits binary64 a2) 0xffffffff) ∷
+              (bit_and (to_bits binary64 a3) 0xffffffff) ∷ []) l 0
+      ≡ bit_and (to_bits binary64 (lane_f64 xs l)) 0xffffffff
+bits4_at xs a0 _ _ _ zero _ h0 _ _ _ =
+    ap (λ x. bit_and (to_bits binary64 x) 0xffffffff) (elem_lane_f64 xs 0 0 a0 refl h0)
+bits4_at xs _ a1 _ _ (suc zero) _ _ h1 _ _ =
+    ap (λ x. bit_and (to_bits binary64 x) 0xffffffff) (elem_lane_f64 xs 1 1 a1 refl h1)
+bits4_at xs _ _ a2 _ (suc (suc zero)) _ _ _ h2 _ =
+    ap (λ x. bit_and (to_bits binary64 x) 0xffffffff) (elem_lane_f64 xs 2 2 a2 refl h2)
+bits4_at xs _ _ _ a3 (suc (suc (suc zero))) _ _ _ _ h3 =
+    ap (λ x. bit_and (to_bits binary64 x) 0xffffffff) (elem_lane_f64 xs 3 3 a3 refl h3)
+bits4_at _ _ _ _ _ (suc (suc (suc (suc _)))) hl _ _ _ _ = absurd (omega only hl)
+
+pub clamp_axis_f64x4-returns {𝓁} : needs.clamp_axis_f64x4-returns-goal {𝓁}
+clamp_axis_f64x4-returns known =
+    λ l hl.
+    let v = known.args.v in
+    let origin = known.args.origin in
+    let inv_dx = known.args.inv_dx in
+    let n_axis = known.args.n_axis in
+    let max_f = of_int binary64 (pos (n_axis - 1)) in
+    let hlen_v : length v ≡ 4 = known.ranges.v-length in
+    let hlen_orig : length known.splat-v_origin.result ≡ 4 =
+        ap length known.splat-v_origin.ensures.value ∙ length-replicate 4 origin in
+    let hlen_inv : length known.splat-v_inv.result ≡ 4 =
+        ap length known.splat-v_inv.ensures.value ∙ length-replicate 4 inv_dx in
+    let hlen_zero : length known.splat-v_zero.result ≡ 4 =
+        ap length known.splat-v_zero.ensures.value ∙ length-replicate 4 zero64 in
+    let hlen_max : length known.splat-v_max.result ≡ 4 =
+        ap length known.splat-v_max.ensures.value ∙ length-replicate 4 max_f in
+    let hlen_magic : length known.splat-v_magic.result ≡ 4 =
+        ap length known.splat-v_magic.ensures.value ∙ length-replicate 4 magic52_64 in
+    let hl_v : l < length v = omega only (hl, hlen_v) in
+    let hl_orig : l < length known.splat-v_origin.result = omega only (hl, hlen_orig) in
+    let hl_inv : l < length known.splat-v_inv.result = omega only (hl, hlen_inv) in
+    let hl_zero : l < length known.splat-v_zero.result = omega only (hl, hlen_zero) in
+    let hl_max : l < length known.splat-v_max.result = omega only (hl, hlen_max) in
+    let hl_magic : l < length known.splat-v_magic.result = omega only (hl, hlen_magic) in
+    let horig_l : lane_f64 known.splat-v_origin.result l ≡ origin =
+        splat_lane_eq 4 origin known.splat-v_origin.result l known.splat-v_origin.ensures.value hl in
+    let hinv_l : lane_f64 known.splat-v_inv.result l ≡ inv_dx =
+        splat_lane_eq 4 inv_dx known.splat-v_inv.result l known.splat-v_inv.ensures.value hl in
+    let hzero_l : lane_f64 known.splat-v_zero.result l ≡ zero64 =
+        splat_lane_eq 4 zero64 known.splat-v_zero.result l known.splat-v_zero.ensures.value hl in
+    let hmax_l : lane_f64 known.splat-v_max.result l ≡ max_f =
+        splat_lane_eq 4 max_f known.splat-v_max.result l known.splat-v_max.ensures.value hl in
+    let hmagic_l : lane_f64 known.splat-v_magic.result l ≡ magic52_64 =
+        splat_lane_eq 4 magic52_64 known.splat-v_magic.result l known.splat-v_magic.ensures.value hl in
+    let hdiff : clane_f64 known.sub-diff.result l ≡ sub binary64 (lane_f64 v l) origin =
+        simd_op64 (sub binary64) v known.splat-v_origin.result known.sub-diff.result l known.sub-diff.ensures.value hl_v hl_orig
+        ∙ ap (sub binary64 (lane_f64 v l)) horig_l in
+    let hl_diff : l < length known.sub-diff.result = omega only (hl, known.sub-diff.range-length) in
+    let hscaled : clane_f64 known.mul-scaled.result l ≡ mul binary64 (sub binary64 (lane_f64 v l) origin) inv_dx =
+        simd_mul64_cr known.sub-diff.result known.splat-v_inv.result known.mul-scaled.result l known.mul-scaled.ensures.value hl_diff hl_inv
+        ∙ ap (λ x. mul binary64 x (lane_f64 known.splat-v_inv.result l)) hdiff
+        ∙ ap (mul binary64 (sub binary64 (lane_f64 v l) origin)) hinv_l in
+    let hl_scaled : l < length known.mul-scaled.result = omega only (hl, known.mul-scaled.range-length) in
+    let fl_spec = to_whole toward_negative binary64 (mul binary64 (sub binary64 (lane_f64 v l) origin) inv_dx) in
+    let hfl : clane_f64 known.floor-fl.result l ≡ fl_spec =
+        simd_floor64 known.mul-scaled.result known.floor-fl.result l known.floor-fl.ensures.value hl_scaled
+        ∙ sym (to_whole-canon (lane_f64 known.mul-scaled.result l))
+        ∙ ap (to_whole toward_negative binary64) hscaled in
+    let hl_fl : l < length known.floor-fl.result = omega only (hl, known.floor-fl.range-length) in
+    let hm0 : get_or (Rattle.core.specs.Numbers.Simd.bools known.simd_le-m0.result) l false ≡ le zero64 fl_spec =
+        simd_le64 known.splat-v_zero.result known.floor-fl.result known.simd_le-m0.result l known.simd_le-m0.ensures.value hl_zero hl_fl
+        ∙ ap (λ x. le x (lane_f64 known.floor-fl.result l)) hzero_l
+        ∙ sym (le_canon_r zero64 (lane_f64 known.floor-fl.result l))
+        ∙ ap (le zero64) hfl in
+    let hlen_m0 : length (Rattle.core.specs.Numbers.Simd.bools known.simd_le-m0.result) ≡ 4 =
+        ap length known.simd_le-m0.ensures.value
+        ∙ length-zip_with le known.splat-v_zero.result known.floor-fl.result
+        ∙ omega only (hlen_zero, known.floor-fl.range-length) in
+    let hl_m0 : l < length (Rattle.core.specs.Numbers.Simd.bools known.simd_le-m0.result) =
+        omega only (hl, hlen_m0) in
+    let ha_raw : lane_f64 known.select-a.result l ≡ cond (le zero64 fl_spec) (lane_f64 known.floor-fl.result l) zero64 =
+        simd_select64 known.simd_le-m0.result known.floor-fl.result known.splat-v_zero.result known.select-a.result l known.select-a.ensures.value hl_m0 hl_fl hl_zero
+        ∙ ap (λ c. cond c (lane_f64 known.floor-fl.result l) (lane_f64 known.splat-v_zero.result l)) hm0
+        ∙ ap (cond (le zero64 fl_spec) (lane_f64 known.floor-fl.result l)) hzero_l in
+    let a_spec = cond (le zero64 fl_spec) fl_spec zero64 in
+    let ha_canon : clane_f64 known.select-a.result l ≡ a_spec =
+        ap canonicalize ha_raw
+        ∙ grind hfl in
+    let hl_a : l < length known.select-a.result = omega only (hl, known.select-a.range-length) in
+    let hm1 : get_or (Rattle.core.specs.Numbers.Simd.bools known.simd_le-m1.result) l false ≡ le a_spec max_f =
+        simd_le64 known.select-a.result known.splat-v_max.result known.simd_le-m1.result l known.simd_le-m1.ensures.value hl_a hl_max
+        ∙ sym (le_canon_l (lane_f64 known.select-a.result l) (lane_f64 known.splat-v_max.result l))
+        ∙ ap (λ x. le x (lane_f64 known.splat-v_max.result l)) ha_canon
+        ∙ ap (le a_spec) hmax_l in
+    let hlen_m1 : length (Rattle.core.specs.Numbers.Simd.bools known.simd_le-m1.result) ≡ 4 =
+        ap length known.simd_le-m1.ensures.value
+        ∙ length-zip_with le known.select-a.result known.splat-v_max.result
+        ∙ omega only (known.select-a.range-length, hlen_max) in
+    let hl_m1 : l < length (Rattle.core.specs.Numbers.Simd.bools known.simd_le-m1.result) =
+        omega only (hl, hlen_m1) in
+    let hb_raw : lane_f64 known.select-b.result l ≡ cond (le a_spec max_f) (lane_f64 known.select-a.result l) max_f =
+        simd_select64 known.simd_le-m1.result known.select-a.result known.splat-v_max.result known.select-b.result l known.select-b.ensures.value hl_m1 hl_a hl_max
+        ∙ ap (λ c. cond c (lane_f64 known.select-a.result l) (lane_f64 known.splat-v_max.result l)) hm1
+        ∙ ap (cond (le a_spec max_f) (lane_f64 known.select-a.result l)) hmax_l in
+    let b_spec = cond (le a_spec max_f) a_spec max_f in
+    let hb_canon : clane_f64 known.select-b.result l ≡ b_spec =
+        ap canonicalize hb_raw
+        ∙ grind ha_canon in
+    let hl_b : l < length known.select-b.result = omega only (hl, known.select-b.range-length) in
+    let hsum_c : clane_f64 known.add-sum.result l ≡ add binary64 b_spec magic52_64 =
+        simd_add64_cr known.select-b.result known.splat-v_magic.result known.add-sum.result l known.add-sum.ensures.value hl_b hl_magic
+        ∙ ap (λ x. add binary64 x (lane_f64 known.splat-v_magic.result l)) hb_canon
+        ∙ ap (add binary64 b_spec) hmagic_l in
+    let hnot_nan : is_nan (add binary64 b_spec magic52_64) ≡ false =
+        clamped_not_nan_sum fl_spec n_axis known.requires in
+    let hsum : lane_f64 known.add-sum.result l ≡ add binary64 b_spec magic52_64 =
+        un_canon_of_not_nan (lane_f64 known.add-sum.result l) (add binary64 b_spec magic52_64) hsum_c hnot_nan in
+    let hbits =
+        bits4_at known.to_array-arr.result
+            known.element-arr.value known.element-arr-2.value known.element-arr-3.value known.element-arr-4.value
+            l hl known.element-arr.is known.element-arr-2.is known.element-arr-3.is known.element-arr-4.is in
+    let harr_eq : lane_f64 known.to_array-arr.result l ≡ lane_f64 known.add-sum.result l =
+        ap (λ xs. lane_f64 xs l) known.to_array-arr.ensures.value in
+    grind (hbits, harr_eq, hsum, known.to_bits.ensures.value, known.to_bits-2.ensures.value, known.to_bits-3.ensures.value, known.to_bits-4.ensures.value)
+
+pub quantify_axis_batch_opt-vec8-preserved {𝓁} : needs.quantify_axis_batch_opt-vec8-preserved-goal {𝓁}
+quantify_axis_batch_opt-vec8-preserved known =
+    let inv = known.vec8.invariant in
+    let hlen : length known.vec8.out ≡ length known.args.out.old = inv.1 in
+    let hprev = inv.2 in
+    let hle : known.i.result ≤ known.args.n = omega only (known.vec8-test.is, known.i.is, inv.0) in
+    let hlen_new : length known.borrow-store_u32x8.new ≡ length known.args.out.old =
+        known.store_u32x8.ensures.len ∙ hlen in
+    let hvals : (k : ℕ) → k < known.i.result →
+            get_or known.borrow-store_u32x8.new k 0
+                ≡ axis_bin (lane_f64 known.args.vals.now k) known.args.origin known.args.inv_cell_width known.args.n_axis =
+        λ k hk.
+            let cmp : (k < known.vec8.i) ⊎ (known.vec8.i ≤ k) = omega only (hk, known.i.is) in
+            elim cmp [
+              inl hlt ↦
+                  known.store_u32x8.ensures.before k hlt ∙ hprev k hlt
+            | inr hge ↦
+                  let l = k - known.vec8.i in
+                  let hl8 : l < 8 = omega only (hk, hge, known.i.is) in
+                  let hk_eq : known.vec8.i + l ≡ k = omega only hge in
+                  let hstored : get_or known.borrow-store_u32x8.new k 0 ≡ get_or known.from_array-packed.result l 0 =
+                      ap (λ j. get_or known.borrow-store_u32x8.new j 0) (sym hk_eq)
+                      ∙ known.store_u32x8.ensures.inside l hl8 in
+                  let hpack = ap (λ xs. get_or xs l 0) known.from_array-packed.ensures.value in
+                  let cmp4 : (l < 4) ⊎ (4 ≤ l) = omega only hl8 in
+                  elim cmp4 [
+                    inl hl4 ↦
+                        let helem = pack8_lo
+                            known.element-r0.value known.element-r0-2.value known.element-r0-3.value known.element-r0-4.value
+                            known.element-r1.value known.element-r1-2.value known.element-r1-3.value known.element-r1-4.value
+                            known.clamp_axis_f64x4-r0.result
+                            known.element-r0.is known.element-r0-2.is known.element-r0-3.is known.element-r0-4.is
+                            l hl4 in
+                        let hr0 = known.clamp_axis_f64x4-r0.ensures.value l hl4 in
+                        let hv0 = known.load_f64x4-v0.ensures.value l hl4 in
+                        hstored ∙ hpack ∙ helem ∙ hr0
+                        ∙ ap (λ x. axis_bin x known.args.origin known.args.inv_cell_width known.args.n_axis)
+                             (hv0 ∙ ap (lane_f64 known.args.vals.now) hk_eq)
+                  | inr hge4 ↦
+                        let l2 = l - 4 in
+                        let hl2 : l2 < 4 = omega only (hl8, hge4) in
+                        let hl_eq : l ≡ 4 + l2 = omega only hge4 in
+                        let hk2_eq : (known.vec8.i + 4) + l2 ≡ k = omega only (hk_eq, hge4) in
+                        let helem =
+                            ap (λ j. get_or (known.element-r0.value ∷ known.element-r0-2.value ∷ known.element-r0-3.value ∷ known.element-r0-4.value ∷
+                                            known.element-r1.value ∷ known.element-r1-2.value ∷ known.element-r1-3.value ∷ known.element-r1-4.value ∷ []) j 0) hl_eq
+                            ∙ pack8_hi
+                                known.element-r0.value known.element-r0-2.value known.element-r0-3.value known.element-r0-4.value
+                                known.element-r1.value known.element-r1-2.value known.element-r1-3.value known.element-r1-4.value
+                                known.clamp_axis_f64x4-r1.result
+                                known.element-r1.is known.element-r1-2.is known.element-r1-3.is known.element-r1-4.is
+                                l2 hl2 in
+                        let hr1 = known.clamp_axis_f64x4-r1.ensures.value l2 hl2 in
+                        let hv1 = known.load_f64x4-v1.ensures.value l2 hl2 in
+                        hstored ∙ hpack ∙ helem ∙ hr1
+                        ∙ ap (λ x. axis_bin x known.args.origin known.args.inv_cell_width known.args.n_axis)
+                             (hv1 ∙ ap (lane_f64 known.args.vals.now) hk2_eq)
+                  ]
+            ] in
+    (hle, hlen_new, hvals)
+
+pub quantify_axis_batch_opt-tail-preserved {𝓁} : needs.quantify_axis_batch_opt-tail-preserved-goal {𝓁}
+quantify_axis_batch_opt-tail-preserved known =
+    let inv = known.tail.invariant in
+    let hlen : length known.tail.out ≡ length known.args.out.old = inv.1 in
+    let hprev = inv.2 in
+    let hle : known.i.result ≤ known.args.n = omega only (known.tail-test.is, known.i.is, inv.0) in
+    let hlen_new : length (set known.tail.out known.tail.i known.clamp_axis_u32-out.result) ≡ length known.args.out.old =
+        length-set known.tail.out known.tail.i known.clamp_axis_u32-out.result ∙ hlen in
+    let hvals : (k : ℕ) → k < known.i.result →
+            get_or (set known.tail.out known.tail.i known.clamp_axis_u32-out.result) k 0
+                ≡ axis_bin (lane_f64 known.args.vals.now k) known.args.origin known.args.inv_cell_width known.args.n_axis =
+        λ k hk.
+            let cmp : (k < known.tail.i) ⊎ (k ≡ known.tail.i) = omega only (hk, known.i.is) in
+            elim cmp [
+              inl hlt ↦
+                  get_or-set-ne known.tail.out known.tail.i k known.clamp_axis_u32-out.result 0 (λ e. omega only (hlt, e))
+                  ∙ hprev k hlt
+            | inr heq ↦
+                  let hi_lt : known.tail.i < length known.tail.out =
+                      omega only (known.tail-test.is, known.requires.2, hlen) in
+                  let hval_eq : known.element-vals.value ≡ lane_f64 known.args.vals.now k =
+                      elem_lane_f64 known.args.vals.now known.tail.i k known.element-vals.value heq known.element-vals.is in
+                  ap (λ j. get_or (set known.tail.out known.tail.i known.clamp_axis_u32-out.result) j 0) heq
+                  ∙ get_or-set_same known.tail.out known.tail.i known.clamp_axis_u32-out.result 0 hi_lt
+                  ∙ known.clamp_axis_u32-out.ensures.value
+                  ∙ ap (λ x. axis_bin x known.args.origin known.args.inv_cell_width known.args.n_axis) hval_eq
+            ] in
+    (hle, hlen_new, hvals)

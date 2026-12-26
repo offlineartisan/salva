@@ -1,0 +1,101 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms) scalar spatial-hash
+//! axis-binning model for `salva::geometry::HGrid`, reusing
+//! `@rattle_dsp_proofs//dsp_core::clamp_axis_u32` and `specs::{axis_bin, magic52_64}`.
+
+use dsp_core::clamp_axis_u32;
+
+ghost { from native.List use get_or };
+
+/// Scalar batch axis quantization using cached `inv_cell_width` and IEEE-754
+/// magic-`2^52` `floor -> u32` bit extraction (`dsp_core::clamp_axis_u32`).
+#[inline(never)]
+pub fn quantify_axis_batch_base(
+    vals: &[f64],
+    origin: f64,
+    inv_cell_width: f64,
+    n_axis: u32,
+    out: &mut [u32],
+    n: usize,
+)
+    requires {
+        (0 < n_axis)
+        × (n ≤ length vals.now)
+        × (n ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures vals {
+        (k : ℕ) → k < n →
+            get_or out.new k 0
+                ≡ specs.axis_bin (specs.lane_f64 vals.now k) origin inv_cell_width n_axis
+    }
+{
+    let mut i: usize = 0;
+    'scal: while i < n {
+        out[i] = clamp_axis_u32(vals[i], origin, inv_cell_width, n_axis);
+        i += 1;
+    }
+}
+
+/// Scalar 3D batch quantization across SoA `(xs, ys, zs)` particle coordinate slices.
+#[inline(never)]
+pub fn quantify_3d_batch_base(
+    xs: &[f64],
+    ys: &[f64],
+    zs: &[f64],
+    ox: f64,
+    oy: f64,
+    oz: f64,
+    inv_cell_width: f64,
+    nx: u32,
+    ny: u32,
+    nz: u32,
+    out_x: &mut [u32],
+    out_y: &mut [u32],
+    out_z: &mut [u32],
+    n: usize,
+)
+    requires {
+        (0 < nx) × (0 < ny) × (0 < nz)
+        × (n ≤ length xs.now)
+        × (n ≤ length ys.now)
+        × (n ≤ length zs.now)
+        × (n ≤ length out_x.old)
+        × (n ≤ length out_y.old)
+        × (n ≤ length out_z.old)
+    }
+    ensures len {
+        (length out_x.new ≡ length out_x.old)
+        × (length out_y.new ≡ length out_y.old)
+        × (length out_z.new ≡ length out_z.old)
+    }
+    ensures vals {
+        (k : ℕ) → k < n →
+            (get_or out_x.new k 0 ≡ specs.axis_bin (specs.lane_f64 xs.now k) ox inv_cell_width nx)
+            × (get_or out_y.new k 0 ≡ specs.axis_bin (specs.lane_f64 ys.now k) oy inv_cell_width ny)
+            × (get_or out_z.new k 0 ≡ specs.axis_bin (specs.lane_f64 zs.now k) oz inv_cell_width nz)
+    }
+{
+    quantify_axis_batch_base(xs, ox, inv_cell_width, nx, out_x, n);
+    quantify_axis_batch_base(ys, oy, inv_cell_width, ny, out_y, n);
+    quantify_axis_batch_base(zs, oz, inv_cell_width, nz, out_z, n);
+}
+
+#[test]
+fn test_salva_base_quantify()
+    panics_only_if { ⊤ }
+{
+    let xs = [-2.5_f64, -0.001, 0.0, 0.25, 0.499, 0.5, 1.75, 100.0];
+    let mut out = [0u32; 8];
+    quantify_axis_batch_base(&xs, -2.0, 2.0, 16, &mut out, 8);
+    assert_eq!(out[0], 0);
+    assert_eq!(out[1], 3);
+    assert_eq!(out[2], 4);
+    assert_eq!(out[3], 4);
+    assert_eq!(out[4], 4);
+    assert_eq!(out[5], 5);
+    assert_eq!(out[6], 7);
+    assert_eq!(out[7], 15);
+}

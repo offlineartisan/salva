@@ -1,0 +1,143 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for verified `salva` spatial-hash binning kernels
+//! (`salva_base` scalar vs `salva_opt` 8-wide AVX2 `f64x4` + `store_u32x8`).
+
+#[unsafe(no_mangle)]
+pub extern "C" fn salva_rattle_quantify_axis_base(
+    vals: &[f64],
+    origin: f64,
+    inv_cell_width: f64,
+    n_axis: u32,
+    out: &mut [u32],
+    n: usize,
+)
+    requires {
+        (0 < n_axis)
+        × (n ≤ length vals.now)
+        × (n ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    salva_base::quantify_axis_batch_base(vals, origin, inv_cell_width, n_axis, out, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn salva_rattle_quantify_axis_opt(
+    vals: &[f64],
+    origin: f64,
+    inv_cell_width: f64,
+    n_axis: u32,
+    out: &mut [u32],
+    n: usize,
+)
+    requires {
+        (0 < n_axis)
+        × (n ≤ length vals.now)
+        × (n ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    salva_opt::quantify_axis_batch_opt(vals, origin, inv_cell_width, n_axis, out, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn salva_rattle_quantify_3d_base(
+    xs: &[f64],
+    ys: &[f64],
+    zs: &[f64],
+    ox: f64,
+    oy: f64,
+    oz: f64,
+    inv_cell_width: f64,
+    nx: u32,
+    ny: u32,
+    nz: u32,
+    out_x: &mut [u32],
+    out_y: &mut [u32],
+    out_z: &mut [u32],
+    n: usize,
+)
+    requires {
+        (0 < nx) × (0 < ny) × (0 < nz)
+        × (n ≤ length xs.now)
+        × (n ≤ length ys.now)
+        × (n ≤ length zs.now)
+        × (n ≤ length out_x.old)
+        × (n ≤ length out_y.old)
+        × (n ≤ length out_z.old)
+    }
+    ensures {
+        (length out_x.new ≡ length out_x.old)
+        × (length out_y.new ≡ length out_y.old)
+        × (length out_z.new ≡ length out_z.old)
+    }
+{
+    salva_base::quantify_3d_batch_base(
+        xs,
+        ys,
+        zs,
+        ox,
+        oy,
+        oz,
+        inv_cell_width,
+        nx,
+        ny,
+        nz,
+        out_x,
+        out_y,
+        out_z,
+        n,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn salva_rattle_quantify_3d_opt(
+    xs: &[f64],
+    ys: &[f64],
+    zs: &[f64],
+    ox: f64,
+    oy: f64,
+    oz: f64,
+    inv_cell_width: f64,
+    nx: u32,
+    ny: u32,
+    nz: u32,
+    out_x: &mut [u32],
+    out_y: &mut [u32],
+    out_z: &mut [u32],
+    n: usize,
+)
+    requires {
+        (0 < nx) × (0 < ny) × (0 < nz)
+        × (n ≤ length xs.now)
+        × (n ≤ length ys.now)
+        × (n ≤ length zs.now)
+        × (n ≤ length out_x.old)
+        × (n ≤ length out_y.old)
+        × (n ≤ length out_z.old)
+    }
+    ensures {
+        (length out_x.new ≡ length out_x.old)
+        × (length out_y.new ≡ length out_y.old)
+        × (length out_z.new ≡ length out_z.old)
+    }
+{
+    salva_opt::quantify_3d_batch_opt(
+        xs,
+        ys,
+        zs,
+        ox,
+        oy,
+        oz,
+        inv_cell_width,
+        nx,
+        ny,
+        nz,
+        out_x,
+        out_y,
+        out_z,
+        n,
+    );
+}

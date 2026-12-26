@@ -1,0 +1,166 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms) 4-lane `f64x4` (8-wide unrolled)
+//! spatial-hash axis-binning kernel for `salva::geometry::HGrid`, reusing
+//! `@rattle_dsp_proofs//dsp_core::{load_f64x4, store_u32x8, clamp_axis_u32}` and
+//! `specs::{axis_bin, magic52_64}`.
+
+use core::simd::StdFloat;
+use core::simd::prelude::*;
+
+use dsp_core::{clamp_axis_u32, load_f64x4, store_u32x8};
+
+ghost { from native.List use get_or };
+
+/// 4-lane AVX2 `f64x4` clamped axis binning via magic-`2^52` `floor -> u32` bit extraction.
+/// Proved lane-for-lane bit-identical (`0` difference) to `dsp_core::specs.axis_bin`.
+#[inline(always)]
+fn clamp_axis_f64x4(v: f64x4, origin: f64, inv_dx: f64, n_axis: u32) -> [u32; 4]
+    requires { 0 < n_axis }
+    ensures {
+        (l : ℕ) → l < 4 →
+            get_or result l 0 ≡ specs.axis_bin (specs.lane_f64 v l) origin inv_dx n_axis
+    }
+{
+    let v_origin = f64x4::splat(origin);
+    let v_inv = f64x4::splat(inv_dx);
+    let v_zero = f64x4::splat(0.0_f64);
+    let v_max = f64x4::splat((n_axis - 1) as f64);
+    let v_magic = f64x4::splat(4503599627370496.0_f64);
+
+    let diff = v - v_origin;
+    let scaled = diff * v_inv;
+    let fl = scaled.floor();
+    let m0 = v_zero.simd_le(fl);
+    let a = m0.select(fl, v_zero);
+    let m1 = a.simd_le(v_max);
+    let b = m1.select(a, v_max);
+    let sum = b + v_magic;
+    let arr = sum.to_array();
+    [
+        (arr[0].to_bits() & 0xffff_ffff_u64) as u32,
+        (arr[1].to_bits() & 0xffff_ffff_u64) as u32,
+        (arr[2].to_bits() & 0xffff_ffff_u64) as u32,
+        (arr[3].to_bits() & 0xffff_ffff_u64) as u32,
+    ]
+}
+
+/// 8-wide (`2 × f64x4` + `store_u32x8`) SIMD batch axis quantization with scalar tail.
+/// Proved exact element-for-element equality with `salva_base::quantify_axis_batch_base`.
+#[inline(never)]
+pub fn quantify_axis_batch_opt(
+    vals: &[f64],
+    origin: f64,
+    inv_cell_width: f64,
+    n_axis: u32,
+    out: &mut [u32],
+    n: usize,
+)
+    requires {
+        (0 < n_axis)
+        × (n ≤ length vals.now)
+        × (n ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures vals {
+        (k : ℕ) → k < n →
+            get_or out.new k 0
+                ≡ specs.axis_bin (specs.lane_f64 vals.now k) origin inv_cell_width n_axis
+    }
+{
+    let mut i: usize = 0;
+    'vec8: while i + 8 <= n {
+        let v0 = load_f64x4(vals, i);
+        let v1 = load_f64x4(vals, i + 4);
+        let r0 = clamp_axis_f64x4(v0, origin, inv_cell_width, n_axis);
+        let r1 = clamp_axis_f64x4(v1, origin, inv_cell_width, n_axis);
+        let packed = u32x8::from_array([
+            r0[0], r0[1], r0[2], r0[3], r1[0], r1[1], r1[2], r1[3],
+        ]);
+        store_u32x8(out, i, packed);
+        i += 8;
+    }
+    'tail: while i < n {
+        out[i] = clamp_axis_u32(vals[i], origin, inv_cell_width, n_axis);
+        i += 1;
+    }
+}
+
+/// 8-wide SIMD 3D batch quantization across SoA `(xs, ys, zs)` coordinate slices.
+#[inline(never)]
+pub fn quantify_3d_batch_opt(
+    xs: &[f64],
+    ys: &[f64],
+    zs: &[f64],
+    ox: f64,
+    oy: f64,
+    oz: f64,
+    inv_cell_width: f64,
+    nx: u32,
+    ny: u32,
+    nz: u32,
+    out_x: &mut [u32],
+    out_y: &mut [u32],
+    out_z: &mut [u32],
+    n: usize,
+)
+    requires {
+        (0 < nx) × (0 < ny) × (0 < nz)
+        × (n ≤ length xs.now)
+        × (n ≤ length ys.now)
+        × (n ≤ length zs.now)
+        × (n ≤ length out_x.old)
+        × (n ≤ length out_y.old)
+        × (n ≤ length out_z.old)
+    }
+    ensures len {
+        (length out_x.new ≡ length out_x.old)
+        × (length out_y.new ≡ length out_y.old)
+        × (length out_z.new ≡ length out_z.old)
+    }
+    ensures vals {
+        (k : ℕ) → k < n →
+            (get_or out_x.new k 0 ≡ specs.axis_bin (specs.lane_f64 xs.now k) ox inv_cell_width nx)
+            × (get_or out_y.new k 0 ≡ specs.axis_bin (specs.lane_f64 ys.now k) oy inv_cell_width ny)
+            × (get_or out_z.new k 0 ≡ specs.axis_bin (specs.lane_f64 zs.now k) oz inv_cell_width nz)
+    }
+{
+    quantify_axis_batch_opt(xs, ox, inv_cell_width, nx, out_x, n);
+    quantify_axis_batch_opt(ys, oy, inv_cell_width, ny, out_y, n);
+    quantify_axis_batch_opt(zs, oz, inv_cell_width, nz, out_z, n);
+}
+
+#[test]
+fn test_salva_opt_parity()
+    panics_only_if { ⊤ }
+{
+    let xs = [
+        -100.0_f64, -2.5, -2.0, -1.9999, -0.5, -0.0, 0.0, 0.25,
+        0.5, 1.0, 1.9999, 2.0, 3.5, 5.9999, 6.0, 10.0,
+        f64::NAN, f64::INFINITY, f64::NEG_INFINITY,
+    ];
+    let mut out_base = [0u32; 19];
+    let mut out_opt = [0u32; 19];
+    salva_base::quantify_axis_batch_base(&xs, -2.0, 2.0, 16, &mut out_base, 19);
+    quantify_axis_batch_opt(&xs, -2.0, 2.0, 16, &mut out_opt, 19);
+    assert_eq!(out_opt[0], out_base[0]);
+    assert_eq!(out_opt[1], out_base[1]);
+    assert_eq!(out_opt[2], out_base[2]);
+    assert_eq!(out_opt[3], out_base[3]);
+    assert_eq!(out_opt[4], out_base[4]);
+    assert_eq!(out_opt[5], out_base[5]);
+    assert_eq!(out_opt[6], out_base[6]);
+    assert_eq!(out_opt[7], out_base[7]);
+    assert_eq!(out_opt[8], out_base[8]);
+    assert_eq!(out_opt[9], out_base[9]);
+    assert_eq!(out_opt[10], out_base[10]);
+    assert_eq!(out_opt[11], out_base[11]);
+    assert_eq!(out_opt[12], out_base[12]);
+    assert_eq!(out_opt[13], out_base[13]);
+    assert_eq!(out_opt[14], out_base[14]);
+    assert_eq!(out_opt[15], out_base[15]);
+    assert_eq!(out_opt[16], out_base[16]);
+    assert_eq!(out_opt[17], out_base[17]);
+    assert_eq!(out_opt[18], out_base[18]);
+}

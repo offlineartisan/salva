@@ -1,0 +1,13 @@
+[package]
+name = "salva-rattle-harness"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+salva2d = { path = "../../build/salva2d" }
+salva2d-f64 = { path = "../../build/salva2d-f64" }
+salva3d = { path = "../../build/salva3d" }
+salva3d-f64 = { path = "../../build/salva3d-f64" }
+nalgebra = "0.35"
